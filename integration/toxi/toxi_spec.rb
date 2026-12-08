@@ -57,7 +57,7 @@ shared_examples 'minimal errors' do |role, toxic|
         end
         25.times do
           c.exec 'SELECT 1'
-        rescue PG::SystemError, PG::ConnectionBad
+        rescue PG::SystemError, PG::ConnectionBad, PG::ConnectionFailure
           c = conn # reconnect
           errors.increment
         end
