@@ -321,9 +321,16 @@ impl ErrorResponse {
             // Allows us to set a custom code (to identically represent the same Postgres error)
             ErrorResponse::admin_termination()
         } else {
+            // The server connection dropped: report connection_failure, the code
+            // clients expect when they lose a Postgres connection.
+            let code = match err {
+                FrontendError::Backend(BackendError::Io(_)) => "08006",
+                FrontendError::Backend(BackendError::Net(err)) if err.is_retryable() => "08006",
+                _ => "58000",
+            };
             Self {
                 severity: "FATAL".into(),
-                code: "58000".into(),
+                code: code.into(),
                 message: err.to_string(),
                 ..Default::default()
             }
@@ -497,5 +504,24 @@ impl ToBytes for ErrorResponse {
 impl Protocol for ErrorResponse {
     fn code(&self) -> char {
         'E'
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use crate::backend::Error as BackendError;
+
+    #[test]
+    fn test_from_client_err_connection_failure() {
+        let reset = std::io::Error::new(std::io::ErrorKind::ConnectionReset, "reset");
+        let err = FrontendError::Backend(BackendError::Net(crate::net::Error::Io(reset)));
+        assert_eq!(ErrorResponse::from_client_err(&err).code, "08006");
+
+        let err = FrontendError::Backend(BackendError::Net(crate::net::Error::UnexpectedEof));
+        assert_eq!(ErrorResponse::from_client_err(&err).code, "08006");
+
+        let err = FrontendError::Backend(BackendError::ProtocolOutOfSync);
+        assert_eq!(ErrorResponse::from_client_err(&err).code, "58000");
     }
 }
