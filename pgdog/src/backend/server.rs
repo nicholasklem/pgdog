@@ -161,6 +161,9 @@ pub(crate) struct Server {
     /// Compared against the pool's generation on check-in; a mismatch means
     /// the Vault lease rotated and this connection must be closed.
     credentials_generation: u64,
+    /// Reading from or writing to the socket failed. Unlike other errors,
+    /// this suggests the server went away and took its sibling connections with it.
+    io_error: bool,
 }
 
 impl MemoryUsage for Server {
@@ -460,6 +463,7 @@ impl Server {
             password_attempts: 1, // This is going to be changed by parent caller.
             max_age: None,
             credentials_generation: 0,
+            io_error: false,
         };
 
         server.stats.memory_used(server.memory_stats()); // Stream capacity.
@@ -588,6 +592,7 @@ impl Server {
         match self.stream().send(message).await {
             Ok(sent) => self.stats.send(sent, message.code() as u8),
             Err(err) => {
+                self.io_error = err.is_retryable();
                 self.stats.state(State::Error);
                 return Err(err.into());
             }
@@ -600,6 +605,7 @@ impl Server {
     pub(crate) async fn flush(&mut self) -> Result<(), Error> {
         if let Err(err) = self.stream().flush().await {
             trace!("😳");
+            self.io_error = true;
             self.stats.state(State::Error);
             Err(err.into())
         } else {
@@ -649,6 +655,7 @@ impl Server {
                 }
 
                 Err(err) => {
+                    self.io_error = err.is_retryable();
                     self.stats.state(State::Error);
                     return Err(err.into());
                 }
@@ -904,6 +911,11 @@ impl Server {
     /// The server connection permanently failed.
     pub(crate) fn error(&self) -> bool {
         self.stats().get_state() == State::Error
+    }
+
+    /// The server connection failed because of a socket error.
+    pub(crate) fn io_error(&self) -> bool {
+        self.io_error
     }
 
     /// Did the schema change and prepared statements are broken.
@@ -1493,6 +1505,7 @@ pub(crate) mod test {
                 password_attempts: 1,
                 max_age: None,
                 credentials_generation: 0,
+                io_error: false,
             }
         }
     }
@@ -1501,6 +1514,13 @@ pub(crate) mod test {
         pub(crate) fn new_error() -> Server {
             let mut server = Server::default();
             server.stats.state(State::Error);
+
+            server
+        }
+
+        pub(crate) fn new_io_error() -> Server {
+            let mut server = Server::new_error();
+            server.io_error = true;
 
             server
         }
@@ -3252,7 +3272,20 @@ pub(crate) mod test {
         assert!(
             server.stats().get_state() == State::Error,
             "state should be Error after detecting desync"
-        )
+        );
+        assert!(!server.io_error(), "desync is not a socket error");
+    }
+
+    #[tokio::test]
+    async fn test_closed_socket_sets_io_error() {
+        let (postgres, pgdog) = tokio::io::duplex(1024);
+        let mut server = Server::default();
+        server.stream = Some(Stream::memory(pgdog));
+        drop(postgres);
+
+        assert!(server.read().await.is_err());
+        assert!(server.error());
+        assert!(server.io_error());
     }
 
     #[tokio::test]

@@ -412,6 +412,7 @@ impl Inner {
         let mut result = CheckInResult {
             server_error: false,
             replenish: true,
+            idle_closed: 0,
         };
 
         if let Some(ref moved) = self.moved {
@@ -436,6 +437,13 @@ impl Inner {
             self.errors += 1;
             result.server_error = true;
             server.disconnect_reason(DisconnectReason::Error);
+
+            // A socket error usually means the server restarted or failed over,
+            // so idle connections to it are dead too. Close them before a client
+            // gets one and fails on its first query.
+            if server.io_error() {
+                result.idle_closed = self.dump_idle();
+            }
 
             return Ok(result);
         }
@@ -532,6 +540,7 @@ impl Inner {
 pub(super) struct CheckInResult {
     pub(super) server_error: bool,
     pub(super) replenish: bool,
+    pub(super) idle_closed: usize,
 }
 
 #[derive(Debug, Copy, Clone, PartialEq)]
@@ -682,11 +691,38 @@ mod test {
     }
 
     #[test]
+    fn test_io_error_dumps_idle() {
+        let mut inner = Inner {
+            online: true,
+            ..Default::default()
+        };
+        inner.put(Box::new(Server::default()), Instant::now());
+        inner.put(Box::new(Server::default()), Instant::now());
+
+        let server = Box::new(Server::new_io_error());
+        inner
+            .taken
+            .take(FrontendPid::new(), server.id(), server.key().clone());
+
+        let result = inner
+            .maybe_check_in(server, Instant::now(), BackendCounts::default(), false)
+            .unwrap();
+
+        assert!(result.server_error);
+        assert!(result.replenish);
+        assert_eq!(result.idle_closed, 2);
+        assert_eq!(inner.idle(), 0);
+        assert_eq!(inner.total(), 0);
+    }
+
+    #[test]
     fn test_server_error_handling() {
         let mut inner = Inner {
             online: true,
             ..Default::default()
         };
+        // Errors other than socket errors leave idle connections alone.
+        inner.put(Box::new(Server::default()), Instant::now());
 
         let server = Box::new(Server::new_error());
 
@@ -702,7 +738,7 @@ mod test {
         assert!(result.server_error);
 
         assert_eq!(inner.checked_out(), 0); // Error server removed from taken
-        assert_eq!(inner.idle(), 0); // Error server not added to idle
+        assert_eq!(inner.idle(), 1); // Error server not added to idle, others kept
     }
 
     #[test]

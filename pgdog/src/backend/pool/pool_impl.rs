@@ -10,7 +10,7 @@ use parking_lot::{Mutex, RawMutex, RwLock, lock_api::MutexGuard};
 use pgdog_config::Role;
 use tokio::sync::{Notify, watch};
 use tokio::time::Instant;
-use tracing::{debug, error};
+use tracing::{debug, error, warn};
 
 use crate::backend::{ConnectReason, DisconnectReason, Server, ServerOptions, pool::LsnStats};
 use crate::config::PoolerMode;
@@ -285,6 +285,7 @@ impl Pool {
         let CheckInResult {
             server_error,
             replenish,
+            idle_closed,
         } = { self.lock().maybe_check_in(server, now, counts, false)? };
 
         if server_error {
@@ -293,6 +294,14 @@ impl Pool {
                 self.addr()
             );
             self.inner.health.toggle(false);
+        }
+
+        if idle_closed > 0 {
+            warn!(
+                "closed {} idle connections after server socket error [{}]",
+                idle_closed,
+                self.addr()
+            );
         }
 
         // Notify maintenance that we need a new connection because
