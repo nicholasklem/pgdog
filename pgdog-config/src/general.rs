@@ -196,6 +196,17 @@ pub struct General {
     #[serde(default = "General::require_healthcheck_on_discovery")]
     pub require_healthcheck_on_discovery: bool,
 
+    /// After a server connection fails (a socket or protocol error), health check each idle
+    /// connection in its pool before handing it to a client, regardless of `healthcheck_interval`.
+    /// Catches connections that broke silently, e.g. when managed Postgres maintenance moves
+    /// the server to a new VM behind the same IP.
+    ///
+    /// _Default:_ `false`
+    ///
+    /// <https://docs.pgdog.dev/configuration/pgdog.toml/general/#healthcheck_after_server_error>
+    #[serde(default)]
+    pub healthcheck_after_server_error: bool,
+
     /// Connection pools blocked from serving traffic due to an error will be placed back into active rotation after this long.
     ///
     /// _Default:_ `300000`
@@ -939,6 +950,7 @@ impl Default for General {
             healthcheck_timeout: Self::healthcheck_timeout(),
             healthcheck_port: Self::healthcheck_port(),
             require_healthcheck_on_discovery: Self::require_healthcheck_on_discovery(),
+            healthcheck_after_server_error: false,
             ban_timeout: Self::ban_timeout(),
             ban_replica_lag: Self::ban_replica_lag(),
             ban_replica_lag_bytes: Self::ban_replica_lag_bytes(),

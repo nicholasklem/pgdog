@@ -76,6 +76,8 @@ pub struct PoolConfig {
     /// Should new servers on config reload wait for a successful health
     /// check to be added to the load balancer?
     pub require_healthcheck_on_discovery: bool,
+    /// Health check idle connections after a server connection fails.
+    pub healthcheck_after_server_error: bool,
     /// Read timeout (dangerous).
     #[serde_as(as = "DurationMilliSeconds")]
     pub read_timeout: Duration, // ms
@@ -214,6 +216,7 @@ impl PoolConfig {
                 .or(database.role_config.idle_timeout_replica)
                 .map(Duration::from_millis),
             require_healthcheck_on_discovery: general.require_healthcheck_on_discovery,
+            healthcheck_after_server_error: general.healthcheck_after_server_error,
             read_only: user
                 .read_only
                 .unwrap_or(database.read_only.unwrap_or_default()),
@@ -277,6 +280,7 @@ impl Default for PoolConfig {
             idle_healthcheck_interval: Duration::from_millis(5_000),
             idle_healthcheck_delay: Duration::from_millis(5_000),
             require_healthcheck_on_discovery: false,
+            healthcheck_after_server_error: false,
             read_timeout: MAX_DURATION,
             write_timeout: MAX_DURATION,
             query_timeout: MAX_DURATION,

@@ -437,6 +437,14 @@ impl Inner {
             result.server_error = true;
             server.disconnect_reason(DisconnectReason::Error);
 
+            // Whatever broke this connection may have silently broken its
+            // idle siblings too, so check each one before reuse.
+            if self.config.healthcheck_after_server_error {
+                for conn in &mut self.idle_connections {
+                    conn.stats_mut().reset_healthcheck();
+                }
+            }
+
             return Ok(result);
         }
 
@@ -679,6 +687,41 @@ mod test {
         assert!(!result.server_error);
         assert_eq!(inner.idle(), 1);
         assert_eq!(inner.total(), 1);
+    }
+
+    #[test]
+    fn test_server_error_resets_idle_healthchecks() {
+        for enabled in [false, true] {
+            let mut inner = Inner {
+                online: true,
+                config: Config {
+                    healthcheck_after_server_error: enabled,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            for _ in 0..2 {
+                let mut conn = Box::new(Server::default());
+                conn.stats_mut().healthcheck();
+                inner.put(conn, Instant::now());
+            }
+
+            let server = Box::new(Server::new_error());
+            inner
+                .taken
+                .take(FrontendPid::new(), server.id(), server.key().clone());
+            inner
+                .maybe_check_in(server, Instant::now(), BackendCounts::default(), false)
+                .unwrap();
+
+            assert_eq!(inner.idle(), 2);
+            assert!(
+                inner
+                    .idle_connections
+                    .iter()
+                    .all(|conn| { conn.stats().last_healthcheck().is_none() == enabled })
+            );
+        }
     }
 
     #[test]

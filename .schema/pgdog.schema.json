@@ -53,6 +53,7 @@
         "dns_ttl": null,
         "dry_run": false,
         "expanded_explain": false,
+        "healthcheck_after_server_error": false,
         "healthcheck_interval": 30000,
         "healthcheck_port": null,
         "healthcheck_timeout": 5000,
@@ -926,6 +927,11 @@
         },
         "expanded_explain": {
           "description": "Enable expanded (`\\x`) output for `EXPLAIN` results returned by PgDog's built-in query plan aggregation.",
+          "type": "boolean",
+          "default": false
+        },
+        "healthcheck_after_server_error": {
+          "description": "After a server connection fails (a socket or protocol error), health check each idle\nconnection in its pool before handing it to a client, regardless of `healthcheck_interval`.\nCatches connections that broke silently, e.g. when managed Postgres maintenance moves\nthe server to a new VM behind the same IP.\n\n_Default:_ `false`\n\n<https://docs.pgdog.dev/configuration/pgdog.toml/general/#healthcheck_after_server_error>",
           "type": "boolean",
           "default": false
         },
