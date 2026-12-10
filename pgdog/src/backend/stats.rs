@@ -452,6 +452,11 @@ impl Stats {
         self.local.shared().last_used
     }
 
+    /// Forget the last healthcheck, so the next checkout runs one.
+    pub(crate) fn reset_healthcheck(&mut self) {
+        self.local.shared_mut().last_healthcheck = None;
+    }
+
     /// Get last_healthcheck timestamp (local, no lock).
     pub(crate) fn last_healthcheck(&self) -> Option<Instant> {
         self.local.shared().last_healthcheck
